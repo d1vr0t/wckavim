@@ -27,7 +27,7 @@
   };
   autoCmd = [
     {
-      command = "lua local d = vim.fn.expand('%:p:h'); if d ~= '' then vim.cmd.cd(d) end";
+      command = ''lua vim.cmd.cd(vim.fn.expand('%:p:h'))''; # CD into opened Repo
       event = [ "VimEnter" ];
     }
   ];
