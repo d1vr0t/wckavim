@@ -103,7 +103,6 @@
         auto_install = true;
         # Mark Code Blocks
         incremental_selection.enable = true;
-        # Indent Code
         # indent.enable = true;
       };
     };
@@ -116,17 +115,6 @@
       };
 
     };
-    # QoL for code, showing definitions, current scope, renaming, etc...
-    treesitter-refactor = {
-      enable = true;
-      settings = {
-        highlight_current_scope.enable = true;
-        highlight_definitions.enable = true;
-        smart-rename.enable = true;
-        navigation.enable = true;
-      };
-      # Rename with "grr"
-    };
 
     # Floating definitions, etc.:
     treesitter-textobjects = {
@@ -136,57 +124,67 @@
         move.enable = true;
       };
     };
-    none-ls = {
-      enable = true;
-      sources = {
-        formatting.prettier = {
-          enable = true;
-          disableTsServerFormatter = true;
-        };
-      };
-    };
     # Language Server:
     lsp = {
       enable = true;
       inlayHints = true;
       servers = {
-        #prismals.enable = true;
-        #prismals.package = pkgs.nodePackages."@prisma/language-server";
-
+        ts_ls.enable = false;
+        prismals = {
+          enable = true;
+          package = pkgs.prisma-language-server;
+        };
         vue_ls = {
           enable = true;
+          package = pkgs.vue-language-server;
+          vtslsIntegration = true;
+          filetypes = [ "vue" ];
+          extraOptions = {
+            init_options = {
+              typescript = {
+                tsdk = "${pkgs.typescript}/lib/node_modules/typescript/lib";
+              };
+            };
+          };
+        };
+        vtsls = {
+          enable = true;
+          package = pkgs.vtsls;
           settings = {
-            on_attach = ''
-              client.server_capabilities.documentFormattingProvider = false;
-              client.server_capabilities.documentRangeFormattingProvider = false;
+            vtsls = {
+              autoUseWorkspaceTsdk = true;
+              experimental.completion.enableServerSideFuzzyMatch = true;
+            };
+          };
+          filetypes = [
+            "javascript"
+            "javascriptreact"
+            "javascript.jsx"
+            "typescript"
+            "typescriptreact"
+            "typescript.tsx"
+            "vue"
+          ];
+        };
+        eslint = {
+          enable = true;
+          package = pkgs.vscode-langservers-extracted;
+          onAttach = {
+            function = ''
+              client.server_capabilities.documentFormattingProvider = true;
+              client.server_capabilities.documentRangeFormattingProvider = true;
             '';
           };
+          filetypes = [
+            "javascript"
+            "javascriptreact"
+            "javascript.jsx"
+            "typescript"
+            "typescriptreact"
+            "typescript.tsx"
+            "vue"
+          ];
         };
-        ts_ls = {
-          enable = true;
-
-          settings = {
-            init_options = {
-              plugins = [
-                {
-                  name = "@vue/typescript-plugin";
-                  location = "${pkgs.vue-language-server}/lib/node_modules/@vue/language-server";
-                  languages = [
-                    "javascript"
-                    "typescript"
-                    "vue"
-                  ];
-                }
-              ];
-            };
-            filetypes = [
-              "javascript"
-              "typescript"
-              "vue"
-            ];
-          };
-        };
-        eslint.enable = true;
         bashls.enable = true;
         postgres_lsp.enable = true;
         lemminx.enable = true;
@@ -204,7 +202,7 @@
                 expr = "import ${flake}.inputs.nixpkgs { }";
               };
               formatting = {
-                command = [ "${lib.getExe pkgs.nixfmt-rfc-style}" ];
+                command = [ "${lib.getExe pkgs.nixfmt}" ];
               };
             };
 
@@ -234,7 +232,6 @@
     lsp-signature.enable = true;
     lsp-status.enable = true;
     lspkind.enable = true;
-
     # Autocompletion
     cmp = {
       enable = true;
@@ -324,6 +321,20 @@
     require("ts-error-translator").setup({
       auto_attach = true,
     })
+
+    function FormatCode()
+      local ft = vim.bo.filetype
+
+      if ft == "typescript" or ft == "javascript" or ft == "vue" then
+        vim.lsp.buf.format({
+          filter = function(client)
+            return client.name == "eslint"
+          end,
+        })
+      else
+        vim.lsp.buf.format()
+      end
+    end
   '';
   keymaps = [
     {
@@ -345,7 +356,7 @@
     }
     {
       key = "<Leader>F";
-      action = "<cmd>lua vim.lsp.buf.format()<CR>";
+      action = "<cmd>lua FormatCode()<CR>";
       options.desc = "Format Code";
     }
     {
