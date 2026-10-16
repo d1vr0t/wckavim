@@ -16,10 +16,18 @@
     mapleader = " ";
     maplocalleader = " ";
   };
-  clipboard.register = "unnamedplus";
+  clipboard = {
+    register = "unnamedplus";
+    providers = {
+      # Wayland clipboard (wl-copy / wl-paste)
+      wl-copy.enable = true;
+      # X11 clipboard (xclip / xsel)
+      xclip.enable = true;
+    };
+  };
   autoCmd = [
     {
-      command = "lua vim.cmd.cd(vim.fn.expand('%:p:h'))";
+      command = "lua local d = vim.fn.expand('%:p:h'); if d ~= '' then vim.cmd.cd(d) end";
       event = [ "VimEnter" ];
     }
   ];
@@ -71,7 +79,10 @@
         undo.enable = true;
         media-files.enable = true;
         #Nix fuzzy search
-        manix.enable = true;
+        manix = {
+          enable = true;
+          settings.cword = true;
+        };
       };
       keymaps = {
 
@@ -195,7 +206,7 @@
           enable = true;
           settings =
             let
-              flake = ''(builtins.getFlake "/etc/nixos/flake")""'';
+              flake = ''(builtins.getFlake "/etc/nixos/flake")'';
             in
             {
               nixpkgs = {
@@ -263,9 +274,9 @@
                         cmp.mapping(function(fallback)
                           if cmp.visible() then
                             cmp.select_next_item()
-                          elseif not cmp.visible() then
-            	        cmp.mapping.complete()
-            	      else
+                          elseif cmp.get_selected_entry() ~= nil then
+                            cmp.mapping.complete()
+                          else
                             fallback()
                           end
                         end, { "i", "s" })
@@ -337,12 +348,6 @@
     end
   '';
   keymaps = [
-    {
-      key = "<Space>";
-      action = "<Nop>";
-      options.desc = "Disable space in normal mode";
-      mode = "n";
-    }
     {
       key = "<F1>";
       action = "<Nop>";
