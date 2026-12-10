@@ -7,7 +7,7 @@
     update_in_insert = false;
     float = {
       border = "rounded";
-      source = "always";
+      source = true;
       header = "";
       prefix = "";
     };
@@ -21,13 +21,14 @@
     providers = {
       # Wayland clipboard (wl-copy / wl-paste)
       wl-copy.enable = true;
-      # X11 clipboard (xclip / xsel)
-      xclip.enable = true;
     };
   };
   autoCmd = [
     {
-      command = ''lua vim.cmd.cd(vim.fn.expand('%:p:h'))''; # CD into opened Repo
+      # CD into opened file's dir only when nvim launched with a file arg
+      command = ''
+        lua if vim.fn.argc() > 0 and vim.fn.isdirectory(vim.fn.argv(0)) == 0 then vim.cmd.cd(vim.fn.expand('%:p:h')) end
+      '';
       event = [ "VimEnter" ];
     }
   ];
@@ -110,10 +111,18 @@
 
       settings = {
         highlight.enable = true;
-        # Install missing Parsers
-        auto_install = true;
+        # allGrammars already pulled via grammarPackages; no runtime fetching
+        auto_install = false;
         # Mark Code Blocks
-        incremental_selection.enable = true;
+        incremental_selection = {
+          enable = true;
+          keymaps = {
+            init_selection = "gnn";
+            node_incremental = "grn";
+            scope_incremental = "grc";
+            node_decremental = "grm";
+          };
+        };
         # indent.enable = true;
       };
     };
@@ -165,6 +174,34 @@
             vtsls = {
               autoUseWorkspaceTsdk = true;
               experimental.completion.enableServerSideFuzzyMatch = true;
+              tsserver.globalPlugins = [
+                {
+                  name = "@vue/typescript-plugin";
+                  location = "${pkgs.vue-language-server}/lib/node_modules/@vue/language-server";
+                  languages = [ "vue" ];
+                  configNamespace = "typescript";
+                  enableForWorkspaceTypeScriptVersions = true;
+                }
+              ];
+            };
+            typescript = {
+              tsserver.maxTsServerMemory = 8192;
+              preferences.includePackageJsonAutoImports = "auto";
+              updateImportsOnFileMove.enabled = "always";
+              # Disable project-wide diagnostics (big perf win on monorepos)
+              tsserver.experimental.enableProjectDiagnostics = false;
+              # Inlay hints — enable selectively, not all
+              inlayHints = {
+                parameterNames.enabled = "literals";
+                parameterTypes.enabled = false;
+                variableTypes.enabled = false;
+                propertyDeclarationTypes.enabled = true;
+                functionLikeReturnTypes.enabled = false;
+                enumMemberValues.enabled = true;
+              };
+            };
+            javascript = {
+              updateImportsOnFileMove.enabled = "always";
             };
           };
           filetypes = [
@@ -180,11 +217,23 @@
         eslint = {
           enable = true;
           package = pkgs.vscode-langservers-extracted;
-          onAttach = {
-            function = ''
-              client.server_capabilities.documentFormattingProvider = true;
-              client.server_capabilities.documentRangeFormattingProvider = true;
-            '';
+          # Keep formatting capability, but ESLint only runs on save (see settings)
+          onAttach.function = ''
+            client.server_capabilities.documentFormattingProvider = true;
+            client.server_capabilities.documentRangeFormattingProvider = true;
+          '';
+          settings = {
+            # Run lint only on save instead of every keystroke
+            run = "onSave";
+            # Fix on save (replaces the LspFormat round-trip for ESLint)
+            codeActionOnSave = {
+              enable = false;
+              mode = "problems";
+            };
+            format = true;
+            workingDirectories = [ { mode = "auto"; } ];
+            # Honor project config, don't walk up filesystem
+            experimental.useFlatConfig = false;
           };
           filetypes = [
             "javascript"
@@ -206,17 +255,18 @@
           enable = true;
           settings =
             let
-              flake = ''(builtins.getFlake "/etc/nixos/flake")'';
+              # Guard against missing system flake; fall back to channel nixpkgs
+              flakePath = "/etc/nixos";
+              nixpkgsExpr =
+                if builtins.pathExists "${flakePath}/flake.nix" then
+                  ''import (builtins.getFlake "${flakePath}").inputs.nixpkgs { }''
+                else
+                  "import <nixpkgs> { }";
             in
             {
-              nixpkgs = {
-                expr = "import ${flake}.inputs.nixpkgs { }";
-              };
-              formatting = {
-                command = [ "${lib.getExe pkgs.nixfmt}" ];
-              };
+              nixpkgs.expr = nixpkgsExpr;
+              formatting.command = [ "${lib.getExe pkgs.nixfmt}" ];
             };
-
         };
       };
     };
@@ -240,8 +290,9 @@
         };
       };
     };
+    # Floating signature help while typing (replaces cmp-nvim-lsp-signature-help)
     lsp-signature.enable = true;
-    lsp-status.enable = true;
+    # Icons in cmp menu
     lspkind.enable = true;
     # Autocompletion
     cmp = {
@@ -249,42 +300,72 @@
       autoEnableSources = false;
       settings = {
 
+        # Perf: throttle cmp + keep heavy sources behind keyword_length
+        performance = {
+          debounce = 60;
+          throttle = 30;
+          fetching_timeout = 200;
+          max_view_entries = 50;
+        };
         sources = [
-          {
-            name = "nvim_lsp";
-          }
+          { name = "nvim_lsp"; keyword_length = 1; }
+          { name = "luasnip"; keyword_length = 2; }
           { name = "path"; }
           {
             name = "buffer";
+            keyword_length = 3;
+            option.get_bufnrs.__raw = ''
+              function()
+                local bufs = {}
+                for _, win in ipairs(vim.api.nvim_list_wins()) do
+                  local buf = vim.api.nvim_win_get_buf(win)
+                  -- Skip big buffers (>1MB) to keep buffer source cheap
+                  local ok, stats = pcall(vim.loop.fs_stat, vim.api.nvim_buf_get_name(buf))
+                  if not ok or not stats or stats.size < 1024 * 1024 then
+                    bufs[buf] = true
+                  end
+                end
+                return vim.tbl_keys(bufs)
+              end
+            '';
             entry_filter = ''
-              	function(entry, ctx)
-                  return require("cmp").lsp.CompletionItemKind.Text ~= entry:get_kind();
-                end'';
+              function(entry, ctx)
+                return require("cmp").lsp.CompletionItemKind.Text ~= entry:get_kind()
+              end
+            '';
           }
-          { name = "luasnip"; }
-          { name = "nvim_lsp_document_symbol"; }
-          { name = "nvim_lsp_signature_help"; }
-
         ];
         experimental = {
           ghost_text = true;
         };
         mapping = {
           "<Tab>" = ''
-                        cmp.mapping(function(fallback)
-                          if cmp.visible() then
-                            cmp.select_next_item()
-                          elseif cmp.get_selected_entry() ~= nil then
-                            cmp.mapping.complete()
-                          else
-                            fallback()
-                          end
-                        end, { "i", "s" })
+            cmp.mapping(function(fallback)
+              local luasnip = require("luasnip")
+              if cmp.visible() then
+                cmp.select_next_item()
+              elseif luasnip.expand_or_jumpable() then
+                luasnip.expand_or_jump()
+              else
+                fallback()
+              end
+            end, { "i", "s" })
+          '';
+          "<S-Tab>" = ''
+            cmp.mapping(function(fallback)
+              local luasnip = require("luasnip")
+              if cmp.visible() then
+                cmp.select_prev_item()
+              elseif luasnip.jumpable(-1) then
+                luasnip.jump(-1)
+              else
+                fallback()
+              end
+            end, { "i", "s" })
           '';
 
           "<C-Space>" = "cmp.mapping.complete()";
-          "<CR>" = "cmp.mapping.confirm({ behavior = cmp.ConfirmBehavior.Replace, select = false })"; # Accept currently selected item. Set `select` to `false` to only confirm explicitly selected items.
-
+          "<CR>" = "cmp.mapping.confirm({ behavior = cmp.ConfirmBehavior.Replace, select = false })";
         };
       };
     };
@@ -303,10 +384,6 @@
     cmp-nvim-lsp-document-symbol = {
       enable = true;
     }; # docs
-    cmp-nvim-lsp-signature-help = {
-      enable = true;
-    }; # function signatures
-
     cmp_luasnip = {
       enable = true;
     }; # snippets
@@ -323,7 +400,7 @@
       src = pkgs.fetchFromGitHub {
         owner = "dmmulroy";
         repo = "ts-error-translator.nvim";
-        rev = "main";
+        rev = "558abff11b9e8f4cefc0de09df780c56841c7a4b";
         sha256 = "sha256-kjZwfvb0B7GC4dBBSdgC/zRmCUCfCm4H5J+8SFzANJ4=";
       };
     })
@@ -376,7 +453,7 @@
     }
     {
       key = "<F2>";
-      action = "<cmd>lua vim.lsp.buf.rename()<CR>";
+      action = "<cmd>Lspsaga rename<CR>";
       options.desc = "Rename Symbol";
     }
     {
@@ -386,7 +463,7 @@
     }
     {
       key = "<Leader>ca";
-      action = "<cmd>lua vim.lsp.buf.code_action()<CR>";
+      action = "<cmd>Lspsaga code_action<CR>";
       options.desc = "Apply Code Action";
     }
 
@@ -394,6 +471,26 @@
       key = "<Leader>e";
       action = "<cmd>Lspsaga show_line_diagnostics<CR>";
       options.desc = "Open full error/warning";
+    }
+    # Paste in visual mode without yanking the replaced selection
+    {
+      mode = "x";
+      key = "p";
+      action = "\"_dP";
+      options.desc = "Paste without overwriting register";
+    }
+    {
+      mode = "x";
+      key = "P";
+      action = "\"_dP";
+      options.desc = "Paste without overwriting register";
+    }
+    # Optional: delete to black hole (keeps register when using <Leader>d)
+    {
+      mode = [ "n" "x" ];
+      key = "<Leader>d";
+      action = "\"_d";
+      options.desc = "Delete without yanking";
     }
   ];
 
